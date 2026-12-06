@@ -1,0 +1,7 @@
+#!/bin/sh
+# Refresh the home screen icon cache so the app shows up without a respring
+# (Cydia does this itself; Filza / iFile / dpkg -i do not).
+if [ -x /usr/bin/uicache ]; then
+	su -c /usr/bin/uicache mobile >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1
+fi
+exit 0
