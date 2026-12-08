@@ -95,7 +95,23 @@ static NSMutableDictionary *JPKeychainQuery(NSString *account) {
 		account, (__bridge id)kSecAttrAccount, nil];
 }
 
+// Fallback when the Keychain refuses (fake-signed builds without entitlements):
+// a file in Library/ that only this app can read.
+static NSString *JPFallbackPath(NSString *account) {
+	NSString *lib = [NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES) objectAtIndex:0];
+	return [lib stringByAppendingPathComponent:[NSString stringWithFormat:@".jp-%@", account]];
+}
+
+static NSString *JPKeychainGetOnly(NSString *account);
+
 static NSString *JPKeychainGet(NSString *account) {
+	NSString *v = JPKeychainGetOnly(account);
+	if (v.length) return v;
+	NSString *f = [NSString stringWithContentsOfFile:JPFallbackPath(account) encoding:NSUTF8StringEncoding error:NULL];
+	return f.length ? f : nil;
+}
+
+static NSString *JPKeychainGetOnly(NSString *account) {
 	NSMutableDictionary *q = JPKeychainQuery(account);
 	[q setObject:(__bridge id)kCFBooleanTrue forKey:(__bridge id)kSecReturnData];
 	[q setObject:(__bridge id)kSecMatchLimitOne forKey:(__bridge id)kSecMatchLimit];
@@ -108,10 +124,18 @@ static NSString *JPKeychainGet(NSString *account) {
 static void JPKeychainSet(NSString *account, NSString *value) {
 	NSMutableDictionary *q = JPKeychainQuery(account);
 	SecItemDelete((__bridge CFDictionaryRef)q);
-	if (!value.length) return;
+	NSString *path = JPFallbackPath(account);
+	if (!value.length) {
+		[[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+		return;
+	}
 	[q setObject:[value dataUsingEncoding:NSUTF8StringEncoding] forKey:(__bridge id)kSecValueData];
 	[q setObject:(__bridge id)kSecAttrAccessibleAfterFirstUnlock forKey:(__bridge id)kSecAttrAccessible];
-	SecItemAdd((__bridge CFDictionaryRef)q, NULL);
+	OSStatus st = SecItemAdd((__bridge CFDictionaryRef)q, NULL);
+	// Always keep the file copy too: some jailbreak setups accept SecItemAdd but
+	// lose the item after the app is killed.
+	[value writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+	(void)st;
 }
 
 #pragma mark - Response
@@ -162,6 +186,7 @@ static void JPKeychainSet(NSString *account, NSString *value) {
 	NSString *_deviceID;
 	NSString *_pendingPhone;
 	NSOperationQueue *_queue;
+	NSMutableArray *_journal;
 }
 
 + (instancetype)shared {
@@ -173,6 +198,7 @@ static void JPKeychainSet(NSString *account, NSString *value) {
 
 - (instancetype)init {
 	if ((self = [super init])) {
+		_journal = [NSMutableArray array];
 		_queue = [[NSOperationQueue alloc] init];
 		_queue.maxConcurrentOperationCount = 4;
 		_token = JPKeychainGet(@"token");
@@ -227,16 +253,45 @@ static NSString *JPMasked(NSString *raw) {
 		}
 		NSString *shown = [NSString stringWithFormat:@"POST /%@\nHTTP %d\n%@", path, (int)r.http, JPMasked(r.raw ?: (error.localizedDescription ?: @""))];
 		NSInteger st = [r.json isKindOfClass:[NSDictionary class]] ? [[r.json objectForKey:@"status"] integerValue] : 0;
-		BOOL expired = hadToken && (r.http == 401 || (st == -2 && [[r.message lowercaseString] rangeOfString:@"token"].location != NSNotFound));
+		// Only the parcel list and the token check decide that the session is over:
+		// other endpoints may answer 401 for reasons of their own.
+		BOOL core = [path rangeOfString:@"page-by-status"].location != NSNotFound || [path hasSuffix:@"auth/config"];
+		BOOL expired = hadToken && core && (r.http == 401 || st == -2);
 		dispatch_async(dispatch_get_main_queue(), ^{
 			JPAPI *s = weakSelf;
-			if (s) s->_lastRaw = shown;
+			if (s) {
+				s->_lastRaw = shown;
+				[s->_journal addObject:shown];
+				while (s->_journal.count > 30) [s->_journal removeObjectAtIndex:0];
+			}
 			if (expired && s.loggedIn) {
 				[s logout];
 				[[NSNotificationCenter defaultCenter] postNotificationName:JPAuthExpiredNotification object:nil];
 			}
 			if (completion) completion(r);
 		});
+	}];
+}
+
+- (NSString *)journal {
+	return [[[_journal reverseObjectEnumerator] allObjects] componentsJoinedByString:@"\n\n----------\n\n"];
+}
+
+- (void)tryRequests:(NSArray *)attempts accept:(BOOL (^)(JPResponse *))accept completion:(void (^)(JPResponse *))completion {
+	if (attempts.count == 0) {
+		if (completion) completion(nil);
+		return;
+	}
+	NSArray *first = [attempts objectAtIndex:0];
+	NSArray *rest = [attempts subarrayWithRange:NSMakeRange(1, attempts.count - 1)];
+	__weak JPAPI *weakSelf = self;
+	[self post:[first objectAtIndex:0] body:first.count > 1 ? [first objectAtIndex:1] : nil completion:^(JPResponse *r) {
+		BOOL good = r.ok && (!accept || accept(r));
+		if (good || rest.count == 0) {
+			if (completion) completion(r);
+			return;
+		}
+		[weakSelf tryRequests:rest accept:accept completion:completion];
 	}];
 }
 

@@ -129,6 +129,7 @@ static NSArray *JPGlossColors(JPGloss gloss, BOOL pressed) {
 		case JPGlossRed: top = 0xF06A6A; bottom = 0xB51C1C; break;
 		case JPGlossOrange: top = 0xFFB347; bottom = 0xE06A00; break;
 		case JPGlossDark: top = 0x5B6573; bottom = 0x2A313B; break;
+		case JPGlossPurple: top = 0xB57BEA; bottom = 0x6A2BB0; break;
 		default: top = 0xFAFAFA; bottom = 0xC9CDD3; break;
 	}
 	if (pressed) {
@@ -200,32 +201,15 @@ static NSArray *JPGlossColors(JPGloss gloss, BOOL pressed) {
 	return img;
 }
 
-// Colourful icons: an iOS 6 emoji (Apple Color Emoji exists since iOS 5) on a
-// glossy tile for the settings-style rows, or bare for the status list.
+// Icons are pictures cut from the owner's design mock-ups (Resources/*@2x.png),
+// e.g. "st_clock", "pr_gift", "se_key". Unknown names fall back to a blank image.
 + (UIImage *)icon:(NSString *)name size:(CGFloat)size {
-	static NSCache *cache;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{ cache = [[NSCache alloc] init]; });
-	NSString *key = [NSString stringWithFormat:@"%@|%.0f", name, size];
-	UIImage *hit = [cache objectForKey:key];
-	if (hit) return hit;
-	NSDictionary *map = [NSDictionary dictionaryWithObjectsAndKeys:
-		@"⏰", @"clock", @"🏠", @"stock", @"🚗", @"wheel", @"📦", @"box", @"🚚", @"truck",
-		@"🏢", @"building", @"🚶", @"courier", @"🎁", @"parcel", @"🔍", @"lost", @"📍", @"pin",
-		@"💚", @"heart", @"👥", @"friends", @"🎁", @"gift", @"💲", @"dollar", @"📖", @"book",
-		@"❓", @"faq", @"👤", @"user", @"🏠", @"branch", @"⛔", @"prohibited", @"📞", @"phone",
-		@"🔑", @"key", @"ℹ️", @"info", @"🌙", @"moon", @"🌐", @"globe", @"🚪", @"logout",
-		@"✉️", @"mail", @"💼", @"wallet", @"🎧", @"support", @"📰", @"news", @"👍", @"rate",
-		@"🔥", @"promo", @"🎬", @"video", nil];
-	NSString *emoji = [map objectForKey:name] ?: @"•";
+	UIImage *img = [UIImage imageNamed:name];
+	if (img) return img;
 	UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0);
-	UIFont *f = [UIFont systemFontOfSize:size * 0.78];
-	CGSize es = [emoji sizeWithFont:f];
-	[emoji drawAtPoint:CGPointMake((size - es.width) / 2, (size - es.height) / 2) withFont:f];
-	UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+	UIImage *blank = UIGraphicsGetImageFromCurrentImageContext();
 	UIGraphicsEndImageContext();
-	if (img) [cache setObject:img forKey:key];
-	return img;
+	return blank;
 }
 
 @end

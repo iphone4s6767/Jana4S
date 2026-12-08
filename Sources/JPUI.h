@@ -13,6 +13,8 @@
 
 void JPPush(UIViewController *vc);
 void JPAlert(NSString *title, NSString *message);
+// Shows nothing itself: attaches a button handler to an alert you then -show.
+void JPAlertBlock(UIAlertView *alert, void (^handler)(NSInteger index));
 
 // One row of a grouped card menu.
 @interface JPRow : NSObject

@@ -13,6 +13,24 @@ void JPAlert(NSString *title, NSString *message) {
 	[a show];
 }
 
+@interface JPAlertHandler : NSObject <UIAlertViewDelegate>
+@property (nonatomic, copy) void (^handler)(NSInteger);
+@end
+
+@implementation JPAlertHandler
+- (void)alertView:(UIAlertView *)a didDismissWithButtonIndex:(NSInteger)idx {
+	if (self.handler) self.handler(idx);
+	objc_setAssociatedObject(a, "jphandler", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+@end
+
+void JPAlertBlock(UIAlertView *alert, void (^handler)(NSInteger)) {
+	JPAlertHandler *h = [[JPAlertHandler alloc] init];
+	h.handler = handler;
+	alert.delegate = h;
+	objc_setAssociatedObject(alert, "jphandler", h, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 #pragma mark - Screen
 
 @implementation JPScreen

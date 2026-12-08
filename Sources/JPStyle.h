@@ -31,6 +31,7 @@ typedef NS_ENUM(NSInteger, JPGloss) {
 	JPGlossSilver,
 	JPGlossOrange,
 	JPGlossDark,
+	JPGlossPurple,
 };
 
 @interface JPStyle : NSObject

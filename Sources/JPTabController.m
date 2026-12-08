@@ -25,99 +25,73 @@ static const CGFloat kBarH = 56;
 	[self setNeedsDisplay];
 }
 
-static NSString *JPTabEmoji(NSUInteger i) {
-	switch (i) {
-		case 0: return @"🏠";
-		case 1: return @"📦";
-		case 3: return @"💬";
-		case 4: return @"👤";
-	}
-	return @"";
+static NSString *JPTabImage(NSUInteger i, BOOL on) {
+	NSArray *names = [NSArray arrayWithObjects:@"tab_home", @"tab_order", @"", @"tab_message", @"tab_profile", nil];
+	NSString *n = [names objectAtIndex:i];
+	return on ? [n stringByAppendingString:@"_on"] : n;
 }
 
+// Matches the owner's mock-up: dark metal bar, icon pictures, selected tab in a
+// dark well with a blue label, big green scan ring in the middle (Pickup).
 - (void)drawRect:(CGRect)rect {
 	CGContextRef ctx = UIGraphicsGetCurrentContext();
 	CGFloat W = self.bounds.size.width, H = self.bounds.size.height, top = H - kBarH;
 	CGRect bar = CGRectMake(0, top, W, kBarH);
 	CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-	NSArray *cols = [NSArray arrayWithObjects:(__bridge id)JPHex(0x4A4F57).CGColor, (__bridge id)JPHex(0x1E2126).CGColor, (__bridge id)JPHex(0x0E0F11).CGColor, nil];
+	NSArray *cols = [NSArray arrayWithObjects:(__bridge id)JPHex(0x5A5A5A).CGColor, (__bridge id)JPHex(0x343434).CGColor, (__bridge id)JPHex(0x161616).CGColor, nil];
 	CGGradientRef g = CGGradientCreateWithColors(space, (__bridge CFArrayRef)cols, NULL);
 	CGContextSaveGState(ctx);
 	CGContextClipToRect(ctx, bar);
 	CGContextDrawLinearGradient(ctx, g, CGPointMake(0, top), CGPointMake(0, H), 0);
 	CGContextRestoreGState(ctx);
 	CGGradientRelease(g);
-	[[UIColor colorWithWhite:1 alpha:0.18] setFill];
+	CGColorSpaceRelease(space);
+	[[UIColor colorWithWhite:0 alpha:0.8] setFill];
 	CGContextFillRect(ctx, CGRectMake(0, top, W, 1));
+	[[UIColor colorWithWhite:1 alpha:0.22] setFill];
+	CGContextFillRect(ctx, CGRectMake(0, top + 1, W, 1));
 	CGFloat slot = W / 5;
 	for (NSUInteger i = 0; i < 5; i++) {
+		if (i == 2) continue;
 		CGRect cell = CGRectMake(i * slot, top, slot, kBarH);
 		BOOL on = i == _selected;
-		if (i == 2) continue;
 		if (on) {
-			// iOS 6 "selected" well with a blue glow.
-			UIBezierPath *well = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(cell, 3, 3) cornerRadius:4];
-			[[UIColor colorWithWhite:1 alpha:0.10] setFill];
+			UIBezierPath *well = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(cell, 2, 3) cornerRadius:6];
+			[JPHex(0x1B1B1B) setFill];
 			[well fill];
+			[[UIColor colorWithWhite:1 alpha:0.10] setStroke];
+			well.lineWidth = 1;
+			[well stroke];
 		}
-		NSString *e = JPTabEmoji(i);
-		UIFont *ef = [UIFont systemFontOfSize:24];
-		CGSize es = [e sizeWithFont:ef];
-		CGContextSaveGState(ctx);
-		if (on) CGContextSetShadowWithColor(ctx, CGSizeZero, 8, JPHex(0x49B6FF).CGColor);
-		else CGContextSetAlpha(ctx, 0.75);
-		[e drawAtPoint:CGPointMake(CGRectGetMidX(cell) - es.width / 2, top + 4) withFont:ef];
-		CGContextRestoreGState(ctx);
+		UIImage *icon = [UIImage imageNamed:JPTabImage(i, on)];
+		[icon drawInRect:CGRectMake(CGRectGetMidX(cell) - 15, top + 4, 30, 30)];
 		NSString *t = i < _titles.count ? [_titles objectAtIndex:i] : @"";
 		UIFont *tf = JPBold(11);
-		CGSize ts = [t sizeWithFont:tf];
-		[(on ? JPHex(0x5EC8FF) : JPHex(0xA7ABB1)) set];
-		[t drawAtPoint:CGPointMake(CGRectGetMidX(cell) - MIN(ts.width, slot - 4) / 2, top + kBarH - 18) forWidth:slot - 4 withFont:tf lineBreakMode:NSLineBreakByTruncatingTail];
+		CGSize ts = [t sizeWithFont:tf forWidth:slot - 4 lineBreakMode:NSLineBreakByTruncatingTail];
+		CGContextSaveGState(ctx);
+		CGContextSetShadowWithColor(ctx, CGSizeMake(0, -1), 0, [UIColor colorWithWhite:0 alpha:0.8].CGColor);
+		[(on ? JPHex(0x4DB8FF) : JPHex(0xCFCFCF)) set];
+		[t drawAtPoint:CGPointMake(CGRectGetMidX(cell) - ts.width / 2, top + kBarH - 18) forWidth:slot - 4 withFont:tf lineBreakMode:NSLineBreakByTruncatingTail];
+		CGContextRestoreGState(ctx);
 	}
-	// Centre: raised round green button (Pickup) with a scan frame.
-	CGFloat d = 64;
-	CGRect circle = CGRectMake(W / 2 - d / 2, top + kBarH - d - 6, d, d);
+	// Centre: the green scan ring, raised above the bar, label under it.
+	UIImage *ring = [UIImage imageNamed:@"tab_pickup"];
+	CGFloat d = 60;
+	[ring drawInRect:CGRectMake(W / 2 - d / 2, top - 24, d, d)];
+	NSString *t = _titles.count > 2 ? [_titles objectAtIndex:2] : @"";
+	UIFont *tf = JPBold(11);
+	CGSize ts = [t sizeWithFont:tf];
 	CGContextSaveGState(ctx);
-	CGContextSetShadowWithColor(ctx, CGSizeMake(0, 2), 5, [UIColor colorWithWhite:0 alpha:0.7].CGColor);
-	[JPHex(0x9AA0A8) setFill];
-	[[UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, -4, -4)] fill];
+	CGContextSetShadowWithColor(ctx, CGSizeMake(0, -1), 0, [UIColor colorWithWhite:0 alpha:0.8].CGColor);
+	[(_selected == 2 ? JPHex(0x4DB8FF) : JPHex(0xCFCFCF)) set];
+	[t drawAtPoint:CGPointMake(W / 2 - ts.width / 2, top + kBarH - 18) withFont:tf];
 	CGContextRestoreGState(ctx);
-	UIBezierPath *ball = [UIBezierPath bezierPathWithOvalInRect:circle];
-	CGContextSaveGState(ctx);
-	[ball addClip];
-	NSArray *gc = [NSArray arrayWithObjects:(__bridge id)JPHex(0x8CF06A).CGColor, (__bridge id)JPHex(0x22A82E).CGColor, (__bridge id)JPHex(0x0E6A18).CGColor, nil];
-	CGGradientRef gg = CGGradientCreateWithColors(space, (__bridge CFArrayRef)gc, NULL);
-	CGContextDrawRadialGradient(ctx, gg, CGPointMake(CGRectGetMidX(circle), circle.origin.y + d * 0.3), 2, CGPointMake(CGRectGetMidX(circle), CGRectGetMidY(circle)), d * 0.62, kCGGradientDrawsAfterEndLocation);
-	CGGradientRelease(gg);
-	[[UIColor colorWithWhite:1 alpha:0.35] setFill];
-	[[UIBezierPath bezierPathWithOvalInRect:CGRectMake(circle.origin.x + 10, circle.origin.y + 4, d - 20, d * 0.42)] fill];
-	CGContextRestoreGState(ctx);
-	CGRect f = CGRectInset(circle, 19, 19);
-	UIBezierPath *scan = [UIBezierPath bezierPath];
-	CGFloat L = 8;
-	[scan moveToPoint:CGPointMake(f.origin.x, f.origin.y + L)];
-	[scan addLineToPoint:f.origin];
-	[scan addLineToPoint:CGPointMake(f.origin.x + L, f.origin.y)];
-	[scan moveToPoint:CGPointMake(CGRectGetMaxX(f) - L, f.origin.y)];
-	[scan addLineToPoint:CGPointMake(CGRectGetMaxX(f), f.origin.y)];
-	[scan addLineToPoint:CGPointMake(CGRectGetMaxX(f), f.origin.y + L)];
-	[scan moveToPoint:CGPointMake(CGRectGetMaxX(f), CGRectGetMaxY(f) - L)];
-	[scan addLineToPoint:CGPointMake(CGRectGetMaxX(f), CGRectGetMaxY(f))];
-	[scan addLineToPoint:CGPointMake(CGRectGetMaxX(f) - L, CGRectGetMaxY(f))];
-	[scan moveToPoint:CGPointMake(f.origin.x + L, CGRectGetMaxY(f))];
-	[scan addLineToPoint:CGPointMake(f.origin.x, CGRectGetMaxY(f))];
-	[scan addLineToPoint:CGPointMake(f.origin.x, CGRectGetMaxY(f) - L)];
-	scan.lineWidth = 3;
-	scan.lineCapStyle = kCGLineCapRound;
-	[[UIColor whiteColor] setStroke];
-	[scan stroke];
-	CGColorSpaceRelease(space);
 }
 
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
 	CGFloat W = self.bounds.size.width, top = self.bounds.size.height - kBarH;
 	if (p.y >= top) return YES;
-	return fabs(p.x - W / 2) < 36 && p.y >= top - 20;
+	return fabs(p.x - W / 2) < 32 && p.y >= top - 26;
 }
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
@@ -155,7 +129,7 @@ static NSString *JPTabEmoji(NSUInteger i) {
 	_content = [[UIView alloc] initWithFrame:CGRectMake(0, 0, v.bounds.size.width, v.bounds.size.height - kBarH)];
 	_content.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 	[v addSubview:_content];
-	_bar = [[JPTabBar alloc] initWithFrame:CGRectMake(0, v.bounds.size.height - kBarH - 22, v.bounds.size.width, kBarH + 22)];
+	_bar = [[JPTabBar alloc] initWithFrame:CGRectMake(0, v.bounds.size.height - kBarH - 28, v.bounds.size.width, kBarH + 28)];
 	_bar.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
 	__weak JPTabController *weakSelf = self;
 	_bar.onSelect = ^(NSUInteger i) { weakSelf.selectedIndex = i; };

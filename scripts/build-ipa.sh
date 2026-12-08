@@ -19,7 +19,7 @@ OUT="$ROOT/build"; STAGE="$(mktemp -d)"
 mkdir -p "$OUT" "$STAGE/Payload"
 cp -R "$APP" "$STAGE/Payload/"
 rm -rf "$STAGE/Payload/Jana4S.app/"*.dSYM
-ldid -S "$STAGE/Payload/Jana4S.app/Jana4S"
+ldid -S"$WORK/entitlements.plist" "$STAGE/Payload/Jana4S.app/Jana4S"
 rm -f "$OUT/Jana4S-$VERSION.ipa"
 ( cd "$STAGE" && zip -qr "$OUT/Jana4S-$VERSION.ipa" Payload )
 rm -rf "$STAGE"

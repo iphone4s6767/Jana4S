@@ -25,6 +25,13 @@ extern NSString *const JPAuthExpiredNotification;   // token rejected -> back to
 
 - (void)post:(NSString *)path body:(NSDictionary *)body completion:(void (^)(JPResponse *r))completion;
 
+// Undocumented endpoints: tries [path, body] pairs in order until one answers OK
+// (and `accept`, if given, likes the reply). Completion gets the last reply.
+- (void)tryRequests:(NSArray *)attempts accept:(BOOL (^)(JPResponse *r))accept completion:(void (^)(JPResponse *r))completion;
+
+// Last ~30 replies (token masked) for Settings -> Server log.
+- (NSString *)journal;
+
 // Login by code. The phone is "+<country code>" + national number; the right
 // format for the server is found automatically and remembered.
 - (void)requestCodeForCountry:(NSString *)countryCode number:(NSString *)number completion:(void (^)(JPResponse *r))completion;

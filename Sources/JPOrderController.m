@@ -11,9 +11,9 @@ NSString *JPStatusTitle(NSString *status) {
 }
 
 NSString *JPStatusIcon(NSString *status) {
-	NSDictionary *m = [NSDictionary dictionaryWithObjectsAndKeys:@"clock", @"WAIT", @"stock", @"WAREHOUSE", @"wheel", @"WAY",
-		@"box", @"SORT_CENTER", @"truck", @"SEND_BRANCH", @"building", @"IN_BRANCH", @"courier", @"ON_COURIER", @"parcel", @"RECEVIED", nil];
-	return [m objectForKey:status] ?: @"box";
+	NSDictionary *m = [NSDictionary dictionaryWithObjectsAndKeys:@"st_clock", @"WAIT", @"st_stock", @"WAREHOUSE", @"st_wheel", @"WAY",
+		@"st_box", @"SORT_CENTER", @"st_truck", @"SEND_BRANCH", @"st_building", @"IN_BRANCH", @"st_courier", @"ON_COURIER", @"st_parcel", @"RECEVIED", nil];
+	return [m objectForKey:status] ?: @"st_box";
 }
 
 NSString *JPFormatDate(double ms, BOOL withYear) {
@@ -28,6 +28,43 @@ NSString *JPFormatDate(double ms, BOOL withYear) {
 	});
 	NSDate *d = [NSDate dateWithTimeIntervalSince1970:ms > 1e11 ? ms / 1000.0 : ms];
 	return [(withYear ? fy : f) stringFromDate:d];
+}
+
+#pragma mark - Notes
+
+// Notes are kept on the phone (instant, offline) and also sent to the server
+// (order/add-note; the body's field names are not documented, so a few are tried).
+static NSString *JPParcelID(NSDictionary *p) {
+	return JPStr(p, @"id") ?: JPStr(p, @"mailNo") ?: @"";
+}
+
+NSString *JPNoteFor(NSDictionary *p) {
+	NSDictionary *all = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"jp.notes"];
+	NSString *local = [all objectForKey:JPParcelID(p)];
+	if (local) return local.length ? local : nil;
+	return JPStr(p, @"note") ?: JPStr(p, @"remark") ?: JPStr(p, @"noteContent");
+}
+
+void JPEditNote(NSDictionary *p, void (^done)(void)) {
+	UIAlertView *a = [[UIAlertView alloc] initWithTitle:JPT(@"addNote") message:JPT(@"notePrompt") delegate:nil cancelButtonTitle:JPT(@"cancel") otherButtonTitles:JPT(@"save"), nil];
+	a.alertViewStyle = UIAlertViewStylePlainTextInput;
+	[a textFieldAtIndex:0].text = JPNoteFor(p);
+	JPAlertBlock(a, ^(NSInteger idx) {
+		if (idx == a.cancelButtonIndex) return;
+		NSString *t = [[a textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		NSString *pid = JPParcelID(p);
+		NSMutableDictionary *all = [[[NSUserDefaults standardUserDefaults] dictionaryForKey:@"jp.notes"] mutableCopy] ?: [NSMutableDictionary dictionary];
+		[all setObject:t forKey:pid];
+		[[NSUserDefaults standardUserDefaults] setObject:all forKey:@"jp.notes"];
+		if (done) done();
+		NSString *path = t.length ? @"service/client/v1/order/add-note" : @"service/client/v1/order/delete-note";
+		NSArray *attempts = [NSArray arrayWithObjects:
+			[NSArray arrayWithObjects:path, [NSDictionary dictionaryWithObjectsAndKeys:pid, @"id", t, @"note", nil], nil],
+			[NSArray arrayWithObjects:path, [NSDictionary dictionaryWithObjectsAndKeys:pid, @"orderId", t, @"note", nil], nil],
+			[NSArray arrayWithObjects:path, [NSDictionary dictionaryWithObjectsAndKeys:pid, @"id", t, @"remark", nil], nil], nil];
+		[[JPAPI shared] tryRequests:attempts accept:nil completion:nil];
+	});
+	[a show];
 }
 
 NSString *JPMoney(NSString *amount, int digits) {
@@ -100,7 +137,7 @@ NSString *JPMoney(NSString *amount, int digits) {
 	[_send setTitleColor:_sendMode ? [UIColor whiteColor] : JPHex(0x7A7F86) forState:UIControlStateNormal];
 	_menu.headerView = _segment;
 	if (_sendMode) {
-		JPRow *r = [JPRow icon:@"truck" title:JPT(@"send") action:nil];
+		JPRow *r = [JPRow icon:@"st_truck" title:JPT(@"send") action:nil];
 		r.subtitle = JPT(@"soon");
 		_menu.sections = [NSArray arrayWithObject:[NSArray arrayWithObject:r]];
 		return;
@@ -109,7 +146,7 @@ NSString *JPMoney(NSString *amount, int digits) {
 	for (NSString *st in JPReceiveStatuses()) {
 		[main addObject:[self rowForStatus:st]];
 	}
-	JPRow *lost = [JPRow icon:@"lost" title:JPT(@"lost") action:^{ JPAlert(JPT(@"lost"), JPT(@"soon")); }];
+	JPRow *lost = [JPRow icon:@"st_lost" title:JPT(@"lost") action:^{ JPAlert(JPT(@"lost"), JPT(@"soon")); }];
 	_menu.sections = [NSArray arrayWithObjects:main, [NSArray arrayWithObject:[self rowForStatus:@"RECEVIED"]], [NSArray arrayWithObject:lost], nil];
 }
 
@@ -146,6 +183,7 @@ NSString *JPMoney(NSString *amount, int digits) {
 @interface JPParcelCell : UITableViewCell
 @property (nonatomic, copy) void (^onToggle)(void);
 @property (nonatomic, copy) void (^onCopy)(void);
+@property (nonatomic, copy) void (^onNote)(void);
 - (void)setParcel:(NSDictionary *)p selected:(BOOL)sel selectable:(BOOL)selectable;
 + (CGFloat)height;
 @end
@@ -183,8 +221,7 @@ NSString *JPMoney(NSString *amount, int digits) {
 		_number.adjustsFontSizeToFitWidth = YES;
 		[_card addSubview:_number];
 		_copy = [UIButton buttonWithType:UIButtonTypeCustom];
-		[_copy setTitle:@"📄" forState:UIControlStateNormal];
-		_copy.titleLabel.font = [UIFont systemFontOfSize:18];
+		[_copy setImage:[UIImage imageNamed:@"mp_copy"] forState:UIControlStateNormal];
 		[_copy addTarget:self action:@selector(copyTapped) forControlEvents:UIControlEventTouchUpInside];
 		[_card addSubview:_copy];
 		_date = [[UILabel alloc] init];
@@ -193,6 +230,8 @@ NSString *JPMoney(NSString *amount, int digits) {
 		_date.backgroundColor = [UIColor clearColor];
 		[_card addSubview:_date];
 		_noteBadge = [[UIImageView alloc] init];
+		_noteBadge.userInteractionEnabled = YES;
+		[_noteBadge addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(noteTapped)]];
 		[_card addSubview:_noteBadge];
 		_payBadge = [[UIImageView alloc] init];
 		[_card addSubview:_payBadge];
@@ -221,6 +260,10 @@ NSString *JPMoney(NSString *amount, int digits) {
 	if (_onCopy) _onCopy();
 }
 
+- (void)noteTapped {
+	if (_onNote) _onNote();
+}
+
 - (void)setParcel:(NSDictionary *)p selected:(BOOL)sel selectable:(BOOL)selectable {
 	NSDictionary *price = [[p objectForKey:@"price"] isKindOfClass:[NSDictionary class]] ? [p objectForKey:@"price"] : nil;
 	_number.text = [@"№ " stringByAppendingString:JPStr(p, @"mailNo") ?: @"—"];
@@ -230,7 +273,7 @@ NSString *JPMoney(NSString *amount, int digits) {
 	NSString *kzt = JPMoney(JPStr(price, @"unpaidAdditionalTotal") ?: JPStr(price, @"totalAmountKzt") ?: JPStr(price, @"totalAmount"), 2);
 	_usd.text = usd ? [@"$" stringByAppendingString:usd] : @"";
 	_kzt.text = kzt ? [kzt stringByAppendingString:@" ₸"] : @"";
-	NSString *note = JPStr(p, @"note") ?: JPStr(p, @"remark");
+	NSString *note = JPNoteFor(p);
 	_noteBadge.image = [JPStyle pill:note ?: JPT(@"addNote") gloss:JPGlossSilver font:JPBold(14)];
 	NSString *paidText = JPT(@"paid");
 	double payTime = JPNum(price, @"payTime") ?: JPNum(price, @"paidTime");
@@ -411,6 +454,10 @@ NSString *JPMoney(NSString *amount, int digits) {
 	}];
 }
 
+- (void)reloadTable {
+	[_table reloadData];
+}
+
 - (NSString *)idOf:(NSDictionary *)p {
 	return JPStr(p, @"id") ?: JPStr(p, @"mailNo") ?: @"";
 }
@@ -463,6 +510,9 @@ NSString *JPMoney(NSString *amount, int digits) {
 		[s->_table reloadRowsAtIndexPaths:[NSArray arrayWithObject:ip] withRowAnimation:UITableViewRowAnimationNone];
 		[s updateTotals];
 	};
+	cell.onNote = ^{
+		JPEditNote(p, ^{ [weakSelf reloadTable]; });
+	};
 	cell.onCopy = ^{
 		[UIPasteboard generalPasteboard].string = JPStr(p, @"mailNo");
 		JPToast(weakSelf.view, JPT(@"copied"), JPStr(p, @"mailNo"), nil);
@@ -479,8 +529,60 @@ NSString *JPMoney(NSString *amount, int digits) {
 
 #pragma mark - Parcel card
 
+// The tracking events: an array of dicts that each carry a time and a text
+// (field names aren't documented, so they are recognised by name).
+static NSString *JPEventText(NSDictionary *d) {
+	for (NSString *k in [NSArray arrayWithObjects:@"content", @"desc", @"description", @"trackInfo", @"statusDesc", @"remark", @"msg", @"message", @"info", @"title", @"context", @"statusName", nil]) {
+		NSString *v = JPStr(d, k);
+		if (v.length > 2 && ![v hasPrefix:@"http"]) return v;
+	}
+	return nil;
+}
+
+static double JPEventTime(NSDictionary *d) {
+	for (NSString *k in [NSArray arrayWithObjects:@"time", @"createTime", @"operateTime", @"scanTime", @"trackTime", @"eventTime", @"updateTime", @"opTime", nil]) {
+		id v = [d objectForKey:k];
+		if ([v isKindOfClass:[NSNumber class]] && [v doubleValue] > 1e9) return [v doubleValue];
+		if ([v isKindOfClass:[NSString class]] && [v length] >= 10) {
+			if ([v doubleValue] > 1e9) return [v doubleValue];
+			static NSDateFormatter *f;
+			static dispatch_once_t once;
+			dispatch_once(&once, ^{
+				f = [[NSDateFormatter alloc] init];
+				f.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+			});
+			NSDate *date = [f dateFromString:[v length] > 19 ? [v substringToIndex:19] : v];
+			if (date) return [date timeIntervalSince1970] * 1000;
+		}
+	}
+	return 0;
+}
+
+static NSArray *JPFindEvents(id json) {
+	if ([json isKindOfClass:[NSArray class]]) {
+		NSMutableArray *ev = [NSMutableArray array];
+		for (id it in json) {
+			if ([it isKindOfClass:[NSDictionary class]] && JPEventText(it) && JPEventTime(it) > 0) [ev addObject:it];
+		}
+		if (ev.count >= 1 && ev.count * 2 >= [json count]) return ev;
+		for (id it in json) {
+			NSArray *f = JPFindEvents(it);
+			if (f) return f;
+		}
+	} else if ([json isKindOfClass:[NSDictionary class]]) {
+		for (id v in [json allValues]) {
+			NSArray *f = JPFindEvents(v);
+			if (f) return f;
+		}
+	}
+	return nil;
+}
+
 @implementation JPParcelController {
 	NSDictionary *_p;
+	UIScrollView *_scroll;
+	NSArray *_events;
+	BOOL _loaded;
 }
 
 - (instancetype)initWithParcel:(NSDictionary *)parcel {
@@ -493,42 +595,146 @@ NSString *JPMoney(NSString *amount, int digits) {
 
 - (void)loadView {
 	[super loadView];
-	JPMenuView *menu = [[JPMenuView alloc] initWithFrame:self.body.bounds];
-	menu.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-	[self.body addSubview:menu];
+	_scroll = [[UIScrollView alloc] initWithFrame:self.body.bounds];
+	_scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	_scroll.alwaysBounceVertical = YES;
+	[self.body addSubview:_scroll];
+	[self rebuild];
+}
+
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	NSString *pid = JPStr(_p, @"id") ?: @"";
+	NSString *no = JPStr(_p, @"mailNo") ?: @"";
+	NSArray *attempts = [NSArray arrayWithObjects:
+		[NSArray arrayWithObjects:@"service/client/v1/order/track", [NSDictionary dictionaryWithObjectsAndKeys:pid, @"id", nil], nil],
+		[NSArray arrayWithObjects:@"service/client/v1/order/trace", [NSDictionary dictionaryWithObjectsAndKeys:pid, @"id", nil], nil],
+		[NSArray arrayWithObjects:@"service/client/v1/order/detail", [NSDictionary dictionaryWithObjectsAndKeys:pid, @"id", nil], nil],
+		[NSArray arrayWithObjects:@"service/client/v1/order", [NSDictionary dictionaryWithObjectsAndKeys:pid, @"id", nil], nil],
+		[NSArray arrayWithObjects:@"service/client/v1/order/track", [NSDictionary dictionaryWithObjectsAndKeys:no, @"mailNo", nil], nil],
+		[NSArray arrayWithObjects:@"service/client/order/track", [NSDictionary dictionaryWithObjectsAndKeys:no, @"mailNo", nil], nil], nil];
+	__weak JPParcelController *weakSelf = self;
+	[[JPAPI shared] tryRequests:attempts accept:^BOOL(JPResponse *r) { return JPFindEvents(r.json) != nil; } completion:^(JPResponse *r) {
+		JPParcelController *s = weakSelf;
+		if (!s) return;
+		s->_loaded = YES;
+		NSArray *ev = JPFindEvents(r.json);
+		s->_events = [ev sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+			double ta = JPEventTime(a), tb = JPEventTime(b);
+			return ta > tb ? NSOrderedAscending : ta < tb ? NSOrderedDescending : NSOrderedSame;
+		}];
+		[s rebuild];
+	}];
+}
+
+- (void)reloadTexts {
+	self.title = JPT(@"parcel");
+	[self rebuild];
+}
+
+static UILabel *JPL(CGRect f, UIFont *font, UIColor *c) {
+	UILabel *l = [[UILabel alloc] initWithFrame:f];
+	l.font = font;
+	l.textColor = c;
+	l.backgroundColor = [UIColor clearColor];
+	return l;
+}
+
+- (void)rebuild {
+	for (UIView *v in [_scroll.subviews copy]) [v removeFromSuperview];
+	CGFloat W = _scroll.bounds.size.width, y = 12;
 	NSDictionary *p = _p;
+	// Track code card.
+	JPCardView *head = [[JPCardView alloc] initWithFrame:CGRectMake(10, y, W - 20, 78)];
+	UILabel *cap = JPL(CGRectMake(14, 10, W - 90, 18), JPFont(14), JPSubTextColor());
+	cap.text = JPT(@"trackCode");
+	[head addSubview:cap];
+	UILabel *num = JPL(CGRectMake(14, 30, W - 90, 32), JPBold(24), JPTextColor());
+	NSString *track = JPStr(p, @"trackNo") ?: JPStr(p, @"expressNo") ?: JPStr(p, @"logisticsNo") ?: JPStr(p, @"waybillNo");
+	num.text = JPStr(p, @"mailNo") ?: @"—";
+	num.adjustsFontSizeToFitWidth = YES;
+	[head addSubview:num];
+	UIButton *copy = [UIButton buttonWithType:UIButtonTypeCustom];
+	[copy setImage:[UIImage imageNamed:@"mp_copy"] forState:UIControlStateNormal];
+	copy.frame = CGRectMake(head.bounds.size.width - 54, 20, 44, 44);
+	[copy addTarget:self action:@selector(copyNumber) forControlEvents:UIControlEventTouchUpInside];
+	[head addSubview:copy];
+	[head addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(copyNumber)]];
+	[_scroll addSubview:head];
+	y += 90;
+	if (track && ![track isEqualToString:num.text]) {
+		UILabel *t2 = JPL(CGRectMake(24, y - 8, W - 48, 18), JPFont(14), JPSubTextColor());
+		t2.text = track;
+		[_scroll addSubview:t2];
+		y += 16;
+	}
+	// Note.
+	NSString *note = JPNoteFor(p);
+	UIButton *noteB = JPButton(note ?: JPT(@"addNote"), JPGlossSilver, 36, self, @selector(editNote));
+	noteB.titleLabel.font = JPBold(15);
+	CGSize ns = [noteB.currentTitle sizeWithFont:noteB.titleLabel.font];
+	noteB.frame = CGRectMake(10, y, MIN(W - 20, ns.width + 34), 36);
+	[_scroll addSubview:noteB];
+	y += 48;
+
+	// Timeline card (newest first): circles joined by a line, first one green.
+	NSArray *ev = _events;
+	UIFont *tf = JPFont(16), *df = JPFont(13);
+	CGFloat textW = W - 20 - 64;
+	CGFloat h = 20;
+	NSMutableArray *heights = [NSMutableArray array];
+	for (NSDictionary *e in ev) {
+		CGFloat th = [JPEventText(e) sizeWithFont:tf constrainedToSize:CGSizeMake(textW, 400)].height;
+		[heights addObject:[NSNumber numberWithFloat:th]];
+		h += th + 34;
+	}
+	if (ev.count == 0) h = 70;
+	JPCardView *tl = [[JPCardView alloc] initWithFrame:CGRectMake(10, y, W - 20, h)];
+	UILabel *ht = JPL(CGRectMake(14, 10, W - 50, 22), JPBold(17), JPTextColor());
+	ht.text = JPT(@"history");
+	[tl addSubview:ht];
+	if (ev.count == 0) {
+		UILabel *em = JPL(CGRectMake(14, 34, W - 50, 30), JPFont(14), JPSubTextColor());
+		em.numberOfLines = 2;
+		em.text = _loaded ? JPT(@"noHistory") : JPT(@"loading");
+		[tl addSubview:em];
+	} else {
+		ht.hidden = YES;
+		UIView *line = [[UIView alloc] initWithFrame:CGRectMake(31, 30, 2, h - 50)];
+		line.backgroundColor = JPHex(0xB9C0C8);
+		[tl addSubview:line];
+		CGFloat ey = 14;
+		for (NSUInteger i = 0; i < ev.count; i++) {
+			NSDictionary *e = [ev objectAtIndex:i];
+			BOOL first = i == 0;
+			UIImageView *dot = [[UIImageView alloc] initWithImage:[JPStyle glossImage:first ? JPGlossGreen : JPGlossSilver height:26 radius:13 pressed:NO]];
+			dot.frame = CGRectMake(19, ey, 26, 26);
+			UILabel *ck = JPL(dot.bounds, JPBold(14), first ? [UIColor whiteColor] : JPHex(0x7A8591));
+			ck.text = @"✓";
+			ck.textAlignment = NSTextAlignmentCenter;
+			[dot addSubview:ck];
+			[tl addSubview:dot];
+			CGFloat th = [[heights objectAtIndex:i] floatValue];
+			UILabel *t = JPL(CGRectMake(56, ey + 2, textW, th), tf, first ? JPHex(0x1E8E3E) : JPTextColor());
+			t.numberOfLines = 0;
+			t.text = JPEventText(e);
+			[tl addSubview:t];
+			UILabel *d = JPL(CGRectMake(56, ey + 4 + th, textW, 18), df, JPSubTextColor());
+			d.text = JPFormatDate(JPEventTime(e), YES);
+			[tl addSubview:d];
+			ey += th + 34;
+		}
+	}
+	[_scroll addSubview:tl];
+	y += h + 12;
+
+	// Information.
 	NSDictionary *price = [[p objectForKey:@"price"] isKindOfClass:[NSDictionary class]] ? [p objectForKey:@"price"] : nil;
 	NSDictionary *station = [[p objectForKey:@"stationInfo"] isKindOfClass:[NSDictionary class]] ? [p objectForKey:@"stationInfo"] : nil;
-
-	// Track number: big, copied by long press (or tap).
-	UIView *head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 74)];
-	JPCardView *card = [[JPCardView alloc] initWithFrame:CGRectMake(10, 0, self.body.bounds.size.width - 20, 74)];
-	card.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	UILabel *num = [[UILabel alloc] initWithFrame:CGRectMake(14, 8, card.bounds.size.width - 28, 36)];
-	num.text = JPStr(p, @"mailNo") ?: @"—";
-	num.font = JPBold(26);
-	num.adjustsFontSizeToFitWidth = YES;
-	num.textColor = JPTextColor();
-	num.backgroundColor = [UIColor clearColor];
-	num.userInteractionEnabled = YES;
-	[card addSubview:num];
-	UILabel *st = [[UILabel alloc] initWithFrame:CGRectMake(14, 44, card.bounds.size.width - 28, 20)];
-	st.text = JPStr(p, @"status");
-	st.font = JPFont(13);
-	st.textColor = JPSubTextColor();
-	st.backgroundColor = [UIColor clearColor];
-	[card addSubview:st];
-	UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(copyNumber:)];
-	[card addGestureRecognizer:lp];
-	[head addSubview:card];
-	menu.headerView = head;
-
 	NSMutableArray *rows = [NSMutableArray array];
 	void (^add)(NSString *, NSString *) = ^(NSString *key, NSString *value) {
 		if (!value.length) return;
-		JPRow *r = [JPRow icon:nil title:value action:nil];
-		r.subtitle = JPT(key);
-		[rows addObject:r];
+		[rows addObject:[NSArray arrayWithObjects:JPT(key), value, nil]];
 	};
 	add(@"f.status", JPStr(p, @"status"));
 	NSString *w = JPStr(p, @"weight");
@@ -539,31 +745,42 @@ NSString *JPMoney(NSString *amount, int digits) {
 	add(@"f.createTime", JPFormatDate(JPNum(p, @"createTime"), YES));
 	NSString *usd = JPMoney(JPStr(price, @"totalAmountUsd"), 2), *kzt = JPMoney(JPStr(price, @"unpaidAdditionalTotal"), 2);
 	if (usd || kzt) add(@"f.price", [NSString stringWithFormat:@"$%@  %@ ₸", usd ?: @"0", kzt ?: @"0"]);
-	add(@"f.payStatus", JPStr(price, @"status"));
-	// Everything else the server sent (history etc.), so nothing is hidden.
-	NSMutableArray *extra = [NSMutableArray array];
-	NSArray *known = [NSArray arrayWithObjects:@"mailNo", @"status", @"weight", @"srcCountry", @"roadType", @"stationInfo", @"createTime", @"price", @"id", nil];
-	for (NSString *k in [[p allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-		if ([known containsObject:k]) continue;
-		id v = [p objectForKey:k];
-		if (v == [NSNull null]) continue;
-		NSString *text = [v isKindOfClass:[NSString class]] ? v : [v isKindOfClass:[NSNumber class]] ? [v stringValue] : nil;
-		if (!text && ([v isKindOfClass:[NSDictionary class]] || [v isKindOfClass:[NSArray class]])) {
-			NSData *d = [NSJSONSerialization dataWithJSONObject:v options:0 error:NULL];
-			text = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+	BOOL unpaid = [JPStr(price, @"status") isEqualToString:@"NOT_PAID"];
+	if (price) add(@"f.payStatus", unpaid ? JPT(@"unpaid") : JPT(@"paid"));
+	UILabel *it = JPL(CGRectMake(16, y, W - 32, 22), JPBold(15), JPSubTextColor());
+	it.text = [JPT(@"information") uppercaseString];
+	[_scroll addSubview:it];
+	y += 26;
+	JPCardView *info = [[JPCardView alloc] initWithFrame:CGRectMake(10, y, W - 20, rows.count * 44 + 4)];
+	for (NSUInteger i = 0; i < rows.count; i++) {
+		NSArray *r = [rows objectAtIndex:i];
+		UILabel *k = JPL(CGRectMake(14, 2 + i * 44, 130, 44), JPFont(16), JPSubTextColor());
+		k.text = [r objectAtIndex:0];
+		[info addSubview:k];
+		UILabel *v = JPL(CGRectMake(140, 2 + i * 44, info.bounds.size.width - 154, 44), JPBold(16), JPTextColor());
+		v.text = [r objectAtIndex:1];
+		v.textAlignment = NSTextAlignmentRight;
+		v.adjustsFontSizeToFitWidth = YES;
+		[info addSubview:v];
+		if (i + 1 < rows.count) {
+			UIView *ln = [[UIView alloc] initWithFrame:CGRectMake(0, 2 + (i + 1) * 44, info.bounds.size.width, 1)];
+			ln.backgroundColor = JPNightMode() ? JPHex(0x23272C) : JPHex(0xD3D7DD);
+			[info addSubview:ln];
 		}
-		if (!text.length) continue;
-		JPRow *r = [JPRow icon:nil title:text action:nil];
-		r.subtitle = k;
-		[extra addObject:r];
 	}
-	menu.sections = extra.count ? [NSArray arrayWithObjects:rows, extra, nil] : [NSArray arrayWithObject:rows];
+	[_scroll addSubview:info];
+	y += info.bounds.size.height + 20;
+	_scroll.contentSize = CGSizeMake(W, y);
 }
 
-- (void)copyNumber:(UILongPressGestureRecognizer *)g {
-	if (g.state != UIGestureRecognizerStateBegan) return;
+- (void)copyNumber {
 	[UIPasteboard generalPasteboard].string = JPStr(_p, @"mailNo");
 	JPToast(self.view, JPT(@"copied"), JPStr(_p, @"mailNo"), nil);
+}
+
+- (void)editNote {
+	__weak JPParcelController *weakSelf = self;
+	JPEditNote(_p, ^{ [weakSelf rebuild]; });
 }
 
 @end

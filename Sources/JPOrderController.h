@@ -22,3 +22,7 @@ NSString *JPStatusIcon(NSString *status);
 NSArray *JPReceiveStatuses(void);    // the 7 in-progress codes (Received is separate)
 NSString *JPFormatDate(double ms, BOOL withYear);
 NSString *JPMoney(NSString *amount, int digits);
+
+// Parcel notes ("slippers"): local + order/add-note.
+NSString *JPNoteFor(NSDictionary *parcel);
+void JPEditNote(NSDictionary *parcel, void (^done)(void));
